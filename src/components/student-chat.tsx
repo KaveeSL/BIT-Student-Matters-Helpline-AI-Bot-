@@ -39,6 +39,14 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { BrandLogos } from "@/components/brand-logos"
 import { DEMO_STUDENT_ID, starterPrompts } from "@/lib/demo-data"
@@ -48,6 +56,39 @@ import { useRequireRole } from "@/lib/use-require-role"
 import { cn } from "cn"
 
 type SearchWho = "all" | "student" | "assistant" | "staff"
+
+const NOTICE_KEY = "bit-helpline-notice"
+
+const noticePoints = [
+  {
+    id: "ask",
+    icon: Bot,
+    tone: "bg-sky-600 text-white",
+    title: "Ask a common BIT question",
+    body: "Type it in the box. Repeat questions are answered from the handbook.",
+  },
+  {
+    id: "mistakes",
+    icon: TriangleAlert,
+    tone: "bg-yellow-400 text-neutral-950",
+    title: "The helpline bot can make mistakes",
+    body: "Check important dates and rules in the official notice.",
+  },
+  {
+    id: "staff",
+    icon: Headset,
+    tone: "bg-amber-100 text-amber-800",
+    title: "Personal cases go to staff",
+    body: "Use Ask staff. They see this whole thread and reply here.",
+  },
+  {
+    id: "decisions",
+    icon: Check,
+    tone: "bg-green-600 text-white",
+    title: "Official decisions come from staff",
+    body: "Fees, results, and personal cases are not decided in this chat.",
+  },
+]
 
 const searchWho: { id: SearchWho; label: string; icon: LucideIcon }[] = [
   { id: "all", label: "All", icon: MessagesSquare },
@@ -121,6 +162,8 @@ export function StudentChat() {
   const [who, setWho] = useState<SearchWho>("all")
   const [matchIndex, setMatchIndex] = useState(0)
   const [infoOpen, setInfoOpen] = useState(false)
+  const [noticeOpen, setNoticeOpen] = useState(false)
+  const [noticeChecks, setNoticeChecks] = useState<string[]>([])
   const [speakingId, setSpeakingId] = useState<string | null>(null)
   const threadRef = useRef<HTMLDivElement>(null)
   const stickToBottom = useRef(true)
@@ -153,6 +196,24 @@ export function StudentChat() {
     session?.email || student?.email || "",
     session?.indexNo || student?.indexNo
   )
+
+  useEffect(() => {
+    if (window.localStorage.getItem(NOTICE_KEY) !== "agreed") setNoticeOpen(true)
+  }, [])
+
+  function toggleNotice(id: string) {
+    setNoticeChecks((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
+    )
+  }
+
+  const noticeReady = noticePoints.every((point) => noticeChecks.includes(point.id))
+
+  function agreeNotice() {
+    if (!noticeReady) return
+    window.localStorage.setItem(NOTICE_KEY, "agreed")
+    setNoticeOpen(false)
+  }
 
   useEffect(() => {
     const replyIds = messages.filter((message) => message.role !== "student").map((message) => message.id)
@@ -676,11 +737,84 @@ export function StudentChat() {
             <Send />
           </Button>
         </div>
-        <p className="mx-auto mt-2 flex max-w-3xl items-start gap-1.5 text-xs text-muted-foreground">
-          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-          Answers can contain mistakes. Official decisions on personal cases still come from staff.
+        <p className="mx-auto mt-2 flex max-w-3xl items-center gap-1.5 text-xs leading-none text-muted-foreground">
+          <TriangleAlert className="size-3.5 shrink-0" />
+          Helpline bot can make mistakes
         </p>
       </form>
+
+      <Dialog open={noticeOpen}>
+        <DialogContent
+          className="gap-0 overflow-hidden p-0 sm:max-w-lg"
+          showCloseButton={false}
+          onEscapeKeyDown={(event) => event.preventDefault()}
+          onPointerDownOutside={(event) => event.preventDefault()}
+        >
+          <div className="flex items-center gap-3 border-b px-5 py-4">
+            <BrandLogos size={40} />
+            <DialogHeader className="gap-1 text-left">
+              <DialogTitle>Before you use the helpline</DialogTitle>
+              <DialogDescription>
+                Tick each point. The chat opens after you agree.
+              </DialogDescription>
+            </DialogHeader>
+          </div>
+          <div className="flex flex-col gap-2 px-4 py-4">
+            {noticePoints.map((point) => {
+              const checked = noticeChecks.includes(point.id)
+              return (
+                <button
+                  key={point.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={checked}
+                  onClick={() => toggleNotice(point.id)}
+                  className={cn(
+                    "flex items-center gap-3 rounded-xl border px-3 py-3 text-left transition-colors",
+                    checked
+                      ? "border-primary/40 bg-primary/5"
+                      : "border-border bg-background hover:bg-muted/60"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex size-9 shrink-0 items-center justify-center rounded-full",
+                      point.tone
+                    )}
+                  >
+                    <point.icon className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">{point.title}</span>
+                    <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
+                      {point.body}
+                    </span>
+                  </span>
+                  <span
+                    className={cn(
+                      "flex size-5 shrink-0 items-center justify-center rounded-md border",
+                      checked
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-input bg-background"
+                    )}
+                    aria-hidden
+                  >
+                    {checked && <Check className="size-3.5" />}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <DialogFooter className="mx-0 mb-0 items-center sm:justify-between">
+            <p className="text-xs text-muted-foreground">
+              {noticeChecks.length} of {noticePoints.length} ticked
+            </p>
+            <Button type="button" disabled={!noticeReady} onClick={agreeNotice}>
+              I agree
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Sheet open={infoOpen} onOpenChange={setInfoOpen}>
         <SheetContent>
