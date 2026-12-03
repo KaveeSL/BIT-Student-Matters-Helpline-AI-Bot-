@@ -1,5 +1,7 @@
 # BIT Student Matters Helpline
 
+Replacing Traditional Student Helpdesk Forums with an Intelligent, Well-Trained LLM-Based Student Support System (Similar to Meta AI)
+
 Preview of the student chat and the staff desk. The hosted model is not connected yet.
 
 ```bash
