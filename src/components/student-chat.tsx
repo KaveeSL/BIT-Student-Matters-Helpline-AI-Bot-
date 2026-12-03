@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import {
   Bot,
+  Check,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -16,6 +17,7 @@ import {
   RotateCcw,
   Search,
   Send,
+  Tag,
   TriangleAlert,
   X,
   ThumbsDown,
@@ -26,6 +28,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { toast } from "sonner"
+import { toastBadge } from "@/components/ui/sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -53,6 +56,14 @@ const searchWho: { id: SearchWho; label: string; icon: LucideIcon }[] = [
   { id: "staff", label: "Staff", icon: Headset },
 ]
 
+function isTransfer(text: string) {
+  return (
+    text === "Transferred to staff" ||
+    text.startsWith("This chat is now with the helpline staff") ||
+    text.includes("goes to staff, so I am not deciding it here")
+  )
+}
+
 function highlightText(text: string, query: string) {
   const needle = query.trim()
   if (!needle) return text
@@ -65,6 +76,28 @@ function highlightText(text: string, query: string) {
     ) : (
       part
     )
+  )
+}
+
+const thinkingSteps = ["Thinking", "Gathering information", "Checking the handbook"]
+
+function ThinkingLine() {
+  const [step, setStep] = useState(0)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setStep((current) => (current + 1) % thinkingSteps.length)
+    }, 1600)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  return (
+    <div className="flex items-center gap-2" aria-live="polite">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-sky-600 text-white" aria-hidden>
+        <Bot className="size-4" />
+      </span>
+      <p className="thinking-sweep text-sm leading-none">{thinkingSteps[step]}</p>
+    </div>
   )
 }
 
@@ -89,7 +122,9 @@ export function StudentChat() {
   const [matchIndex, setMatchIndex] = useState(0)
   const [infoOpen, setInfoOpen] = useState(false)
   const [speakingId, setSpeakingId] = useState<string | null>(null)
-  const bottomRef = useRef<HTMLDivElement>(null)
+  const threadRef = useRef<HTMLDivElement>(null)
+  const stickToBottom = useRef(true)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const seenReplies = useRef<Set<string> | null>(null)
   const [typed, setTyped] = useState<{ id: string; count: number } | null>(null)
@@ -133,18 +168,29 @@ export function StudentChat() {
     setTyped({ id: fresh.id, count: 0 })
   }, [messages])
 
-  const typingText = messages.find((message) => message.id === typed?.id)?.text
+  const typingMessage = messages.find((message) => message.id === typed?.id)
+  const typingTarget =
+    typingMessage === undefined
+      ? undefined
+      : isTransfer(typingMessage.text)
+        ? "Transferred to staff".length + typingMessage.text.length
+        : typingMessage.text.length
   useEffect(() => {
-    if (!typed || typingText === undefined || typed.count >= typingText.length) return
+    if (!typed || typingTarget === undefined || typed.count >= typingTarget) return
     const timer = window.setTimeout(() => {
       setTyped({ id: typed.id, count: typed.count + 1 })
     }, 16)
     return () => window.clearTimeout(timer)
-  }, [typed, typingText])
+  }, [typed, typingTarget])
 
   useEffect(() => {
-    if (searchOpen) return
-    bottomRef.current?.scrollIntoView({ block: "end" })
+    if (searchOpen || !stickToBottom.current) return
+    const frame = window.requestAnimationFrame(() => {
+      const thread = threadRef.current
+      if (!thread) return
+      thread.scrollTop = thread.scrollHeight
+    })
+    return () => window.cancelAnimationFrame(frame)
   }, [messages.length, thinking, searchOpen, typed?.count])
 
   useEffect(() => {
@@ -191,12 +237,24 @@ export function StudentChat() {
     return () => window.speechSynthesis?.cancel()
   }, [])
 
+  useEffect(() => {
+    const element = composerRef.current
+    if (!element) return
+    element.style.height = "0px"
+    element.style.height = `${Math.min(Math.max(element.scrollHeight, 40), 220)}px`
+  }, [draft])
+
   if (!allowed || !session) {
     return (
       <main className="grid min-h-dvh place-items-center text-sm text-muted-foreground">
         Opening the chat…
       </main>
     )
+  }
+
+  function fitComposer(element: HTMLTextAreaElement) {
+    element.style.height = "0px"
+    element.style.height = `${Math.min(Math.max(element.scrollHeight, 40), 220)}px`
   }
 
   function submit(text: string) {
@@ -212,8 +270,12 @@ export function StudentChat() {
   }
 
   async function copyText(text: string) {
-    await navigator.clipboard.writeText(text)
-    toast.success("Copied")
+    try {
+      await navigator.clipboard.writeText(text)
+      toast("Copied", { icon: toastBadge("black", <Check className="size-4" />) })
+    } catch {
+      toast.error("Could not copy that reply.")
+    }
   }
 
   function readAloud(id: string, text: string) {
@@ -245,6 +307,10 @@ export function StudentChat() {
             <h1 className="truncate text-sm font-medium">Student Matters Helpline</h1>
             <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-muted-foreground">
               <UserRound className="size-3 shrink-0" aria-hidden />
+              <span className="font-medium tracking-wide text-foreground">
+                {student?.name || session?.name}
+              </span>
+              <span aria-hidden>·</span>
               <span className="font-medium text-foreground">{account.indexNo}</span>
               <span aria-hidden>·</span>
               <span className="truncate">{account.email}</span>
@@ -277,7 +343,7 @@ export function StudentChat() {
             size="sm"
             onClick={() => {
               askStaff()
-              toast.success("Passed to the helpline staff")
+              toast.warning("Passed to the helpline staff")
             }}
           >
             <LifeBuoy />
@@ -386,7 +452,14 @@ export function StudentChat() {
         </div>
       )}
 
-      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col overflow-y-auto px-4 py-6">
+      <div
+        ref={threadRef}
+        onScroll={(event) => {
+          const thread = event.currentTarget
+          stickToBottom.current = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80
+        }}
+        className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col overflow-y-auto px-4 py-6 [overflow-anchor:none] [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         {messages.length === 0 ? (
           <div className="my-auto flex flex-col gap-2">
             <h2 className="text-xl font-medium tracking-tight">
@@ -402,11 +475,16 @@ export function StudentChat() {
             {messages.map((message) => {
               const mine = message.role === "student"
               const staff = message.role === "staff"
+              const transfer = message.role === "assistant" && isTransfer(message.text)
               const matched = matches.some((item) => item.id === message.id)
               const active = activeMatch?.id === message.id
-              const typing =
-                !searching && typed?.id === message.id && typed.count < message.text.length
+              const transferLabel = "Transferred to staff"
+              const typingLimit = transfer ? transferLabel.length + message.text.length : message.text.length
+              const typing = !searching && typed?.id === message.id && typed.count < typingLimit
               const shown = typing ? message.text.slice(0, typed.count) : message.text
+              const transferBody = typing
+                ? message.text.slice(0, Math.max(0, typed.count - transferLabel.length))
+                : message.text
               return (
                 <div
                   key={message.id}
@@ -424,7 +502,7 @@ export function StudentChat() {
                         ? "bg-primary text-primary-foreground"
                         : staff
                           ? "bg-amber-100 text-amber-800"
-                          : "bg-muted text-foreground"
+                          : "bg-sky-600 text-white"
                     )}
                     aria-hidden
                   >
@@ -452,19 +530,41 @@ export function StudentChat() {
                         {formatWhen(message.createdAt)}
                       </span>
                     </p>
+                    {staff && message.replyToId && (
+                      <p className="mt-0.5 flex items-start gap-1 text-[11px] text-amber-800">
+                        <Tag className="mt-0.5 size-3 shrink-0" />
+                        <span className="line-clamp-2">
+                          {messages.find((item) => item.id === message.replyToId)?.text}
+                        </span>
+                      </p>
+                    )}
+                    {transfer && (!typing || typed.count > 0) && (
+                      <p className="mt-1 inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">
+                        {typing ? transferLabel.slice(0, typed.count) : transferLabel}
+                        {typing && typed.count <= transferLabel.length && (
+                          <span className="ml-0.5 inline-block h-3 w-px animate-pulse bg-current" />
+                        )}
+                      </p>
+                    )}
+                    {(!transfer || !typing || typed.count > transferLabel.length) && (
                     <p
                       className={cn(
                         "mt-0.5 whitespace-pre-wrap text-sm",
-                        staff && "text-amber-950",
+                        (staff || transfer) && "text-amber-950",
                         active && "underline decoration-primary decoration-2 underline-offset-4"
                       )}
                     >
-                      {matched && needle ? highlightText(shown, query) : shown}
-                      {typing && (
+                      {transfer
+                        ? transferBody
+                        : matched && needle
+                          ? highlightText(shown, query)
+                          : shown}
+                      {typing && (!transfer || typed.count > transferLabel.length) && (
                         <span className="ml-0.5 inline-block h-4 w-px translate-y-0.5 animate-pulse bg-current" />
                       )}
                     </p>
-                    {!mine && !typing && (
+                    )}
+                    {!transfer && !mine && !typing && (
                       <div className="mt-0.5 flex items-center">
                         <Button
                           type="button"
@@ -515,13 +615,7 @@ export function StudentChat() {
                 </div>
               )
             })}
-            {thinking && (
-              <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Bot className="size-4" />
-                Helpline is replying…
-              </p>
-            )}
-            <div ref={bottomRef} />
+            {thinking && <ThinkingLine />}
           </div>
         )}
       </div>
@@ -544,8 +638,24 @@ export function StudentChat() {
         </div>
         <div className="mx-auto flex w-full max-w-3xl items-end gap-2">
           <Textarea
+            ref={composerRef}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
+            onPaste={(event) => {
+              event.preventDefault()
+              const pasted = event.clipboardData.getData("text/plain").replace(/\r\n/g, "\n")
+              const start = event.currentTarget.selectionStart ?? draft.length
+              const end = event.currentTarget.selectionEnd ?? draft.length
+              const next = `${draft.slice(0, start)}${pasted}${draft.slice(end)}`
+              setDraft(next)
+              const caret = start + pasted.length
+              requestAnimationFrame(() => {
+                const element = composerRef.current
+                if (!element) return
+                element.setSelectionRange(caret, caret)
+                fitComposer(element)
+              })
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault()
@@ -554,7 +664,7 @@ export function StudentChat() {
             }}
             placeholder="Ask, or type /ai-options"
             rows={1}
-            className="field-sizing-fixed h-10 min-h-10 resize-none py-2 leading-5"
+            className="field-sizing-fixed max-h-56 min-h-10 resize-none overflow-y-auto py-2 leading-5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           />
           <Button
             type="submit"

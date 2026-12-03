@@ -16,26 +16,28 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { DEMO_STUDENT_ID, students } from "@/lib/demo-data"
-import { bitAccount } from "@/lib/format"
+import { bitAccount, blockName } from "@/lib/format"
 import { useHelpline } from "@/lib/helpline-store"
 
 export function LoginScreen() {
   const { ready, session, signIn } = useHelpline()
   const router = useRouter()
-  const [email, setEmail] = useState("e123456@uom.ac.lk")
+  const [email, setEmail] = useState("e1234567@uom.ac.lk")
   const [password, setPassword] = useState("")
+  const [name, setName] = useState("")
+  const [needsName, setNeedsName] = useState(false)
 
   useEffect(() => {
     if (!ready || !session) return
     router.replace(session.role === "staff" ? "/staff/dashboard" : "/chat")
   }, [ready, router, session])
 
-  function enter(role: "student" | "staff") {
+  function enter(role: "student" | "staff", givenName?: string) {
     if (role === "staff") {
       const typed = email.trim()
       const address = typed.includes("@") ? typed : "staff@bit.mrt.ac.lk"
       const local = address.split("@")[0] ?? "staff"
-      const name = typed.includes("@")
+      const staffName = typed.includes("@")
         ? local
             .replace(/[._]+/g, " ")
             .replace(/\b\w/g, (letter) => letter.toUpperCase())
@@ -43,21 +45,29 @@ export function LoginScreen() {
       signIn({
         role: "staff",
         studentId: "",
-        name,
+        name: staffName,
         email: address,
       })
       router.push("/staff/dashboard")
       return
     }
-    const student = students.find((item) => item.id === DEMO_STUDENT_ID)!
+    const known = students.find((item) => item.id === DEMO_STUDENT_ID)!
     const account = bitAccount(email) ?? {
-      indexNo: student.indexNo,
-      email: student.email,
+      indexNo: known.indexNo,
+      email: known.email,
+    }
+    const saved = students.find(
+      (item) => item.email === account.email || item.indexNo === account.indexNo
+    )
+    const official = blockName(givenName ?? "") ?? (saved && blockName(saved.name))
+    if (!official) {
+      setNeedsName(true)
+      return
     }
     signIn({
       role: "student",
-      studentId: student.id,
-      name: student.name,
+      studentId: saved?.id ?? known.id,
+      name: official,
       email: account.email,
       indexNo: account.indexNo,
     })
@@ -88,13 +98,51 @@ export function LoginScreen() {
         </div>
         <Card>
           <CardHeader>
-            <CardTitle>Sign in</CardTitle>
+            <CardTitle>{needsName ? "Your name" : "Sign in"}</CardTitle>
             <CardDescription>
-              Moodle sign-in will replace this form. Until then, continue opens
-              a preview. An email containing “staff” opens the staff desk.
+              {needsName
+                ? "Enter the name on your student record. Last name first, then initials, all in block letters."
+                : "Moodle sign-in will replace this form. Until then, continue opens a preview. An email containing “staff” opens the staff desk."}
             </CardDescription>
           </CardHeader>
           <CardContent>
+            {needsName ? (
+              <form
+                className="flex flex-col gap-4"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  const official = blockName(name)
+                  if (!official) {
+                    toast.error("Enter your last name and initials, for example PERERA A.B.")
+                    return
+                  }
+                  enter("student", official)
+                }}
+              >
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="student-name">Name</Label>
+                  <Input
+                    id="student-name"
+                    value={name}
+                    autoFocus
+                    autoCapitalize="characters"
+                    onChange={(event) => setName(event.target.value.toUpperCase())}
+                    placeholder="PERERA A.B."
+                    className="h-9 uppercase"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Last name, then initials, in block letters. This is saved the first time you sign in.
+                  </p>
+                  {blockName(name) && (
+                    <p className="text-sm font-medium tracking-wide">{blockName(name)}</p>
+                  )}
+                </div>
+                <Button type="submit" className="h-9">
+                  Save and continue
+                  <ArrowRight />
+                </Button>
+              </form>
+            ) : (
             <form className="flex flex-col gap-4" onSubmit={onSubmit}>
               <div className="flex flex-col gap-2">
                 <Label htmlFor="email">BIT email</Label>
@@ -150,6 +198,7 @@ export function LoginScreen() {
                 </Button>
               </div>
             </form>
+            )}
           </CardContent>
         </Card>
       </div>

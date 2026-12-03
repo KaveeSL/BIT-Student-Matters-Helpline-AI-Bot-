@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { useParams } from "next/navigation"
 import { useState } from "react"
-import { ArrowLeft, Bot, Brain, Eraser, Headset, Trash2, UserRound } from "lucide-react"
+import { ArrowLeft, Bot, Brain, Eraser, Headset, Tag, Trash2, UserRound } from "lucide-react"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { formatWhen } from "@/lib/format"
@@ -103,7 +103,7 @@ export function StaffStudentDetail() {
                     ? "bg-primary text-primary-foreground"
                     : staff
                       ? "bg-amber-100 text-amber-800"
-                      : "bg-muted text-foreground"
+                      : "bg-sky-600 text-white"
                 )}
                 aria-hidden
               >
@@ -131,6 +131,14 @@ export function StaffStudentDetail() {
                     {formatWhen(message.createdAt)}
                   </span>
                 </p>
+                {staff && message.replyToId && (
+                  <p className="mt-0.5 flex items-start gap-1 text-[11px] text-amber-800">
+                    <Tag className="mt-0.5 size-3 shrink-0" />
+                    <span className="line-clamp-2">
+                      {messages.find((item) => item.id === message.replyToId)?.text}
+                    </span>
+                  </p>
+                )}
                 <p className={cn("mt-0.5 whitespace-pre-wrap text-sm", staff && "text-amber-950")}>
                   {message.text}
                 </p>

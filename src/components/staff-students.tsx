@@ -12,9 +12,10 @@ import {
   UserRound,
   type LucideIcon,
 } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
+import { WaitingBell } from "@/components/waiting-bell"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { matchesLookup } from "@/lib/format"
 import { useHelpline } from "@/lib/helpline-store"
 
 type StatusFilter = "all" | "waiting" | "asked" | "quiet"
@@ -52,17 +53,21 @@ export function StaffStudents() {
   )
 
   const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase()
     return students.filter((student) => {
       const info = stats.get(student.id) ?? { questions: 0, waiting: false }
       if (batch !== "all" && student.batch !== batch) return false
       if (status === "waiting" && !info.waiting) return false
       if (status === "asked" && info.questions === 0) return false
       if (status === "quiet" && info.questions > 0) return false
-      if (!needle) return true
-      return `${student.indexNo} ${student.name} ${student.email} ${student.batch}`
-        .toLowerCase()
-        .includes(needle)
+      return matchesLookup(
+        query,
+        `${student.indexNo} ${student.name} ${student.email} ${student.batch}`,
+        student.indexNo
+      )
+    }).sort((a, b) => {
+      const aWaiting = stats.get(a.id)?.waiting ? 1 : 0
+      const bWaiting = stats.get(b.id)?.waiting ? 1 : 0
+      return bWaiting - aWaiting
     })
   }, [batch, query, stats, status, students])
 
@@ -118,7 +123,7 @@ export function StaffStudents() {
               setQuery(event.target.value)
               resetPage()
             }}
-            placeholder="Search index, name, or email"
+            placeholder="Index, name, or email"
             aria-label="Search students"
             className="pl-8"
           />
@@ -147,7 +152,9 @@ export function StaffStudents() {
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2">
                     <span className="text-sm font-medium">{student.indexNo}</span>
-                    {info.waiting && <Badge>Waiting</Badge>}
+                    {info.waiting && (
+                      <WaitingBell />
+                    )}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
                     {student.name} · {student.email} · Batch {student.batch}

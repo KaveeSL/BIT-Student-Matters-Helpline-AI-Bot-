@@ -17,6 +17,7 @@ export type Message = {
   feedback?: "up" | "down"
   authorName?: string
   authorEmail?: string
+  replyToId?: string
 }
 
 export type Student = {

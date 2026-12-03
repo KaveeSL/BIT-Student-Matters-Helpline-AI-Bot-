@@ -2,7 +2,23 @@
 
 import { useTheme } from "next-themes"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
-import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
+import { CheckIcon, HeadsetIcon, InfoIcon, Loader2Icon, XIcon } from "lucide-react"
+
+const tones = {
+  green: "bg-green-600 text-white",
+  red: "bg-red-600 text-white",
+  yellow: "bg-yellow-400 text-neutral-950",
+  blue: "bg-sky-600 text-white",
+  black: "bg-neutral-950 text-white",
+}
+
+export function toastBadge(tone: keyof typeof tones, icon: React.ReactNode) {
+  return (
+    <span className={`flex size-8 shrink-0 items-center justify-center rounded-full ${tones[tone]}`}>
+      {icon}
+    </span>
+  )
+}
 
 const Toaster = ({ ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme()
@@ -11,22 +27,13 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
+      duration={7000}
       icons={{
-        success: (
-          <CircleCheckIcon className="size-4" />
-        ),
-        info: (
-          <InfoIcon className="size-4" />
-        ),
-        warning: (
-          <TriangleAlertIcon className="size-4" />
-        ),
-        error: (
-          <OctagonXIcon className="size-4" />
-        ),
-        loading: (
-          <Loader2Icon className="size-4 animate-spin" />
-        ),
+        success: toastBadge("green", <CheckIcon className="size-4" />),
+        info: toastBadge("blue", <InfoIcon className="size-4" />),
+        warning: toastBadge("yellow", <HeadsetIcon className="size-4" />),
+        error: toastBadge("red", <XIcon className="size-4" />),
+        loading: toastBadge("black", <Loader2Icon className="size-4 animate-spin" />),
       }}
       style={
         {

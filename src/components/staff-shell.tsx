@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { BookOpen, Inbox, LayoutDashboard, LogOut, MessagesSquare, UserRound, Users } from "lucide-react"
+import { WaitingBell } from "@/components/waiting-bell"
 import { BrandLogos } from "@/components/brand-logos"
 import { Button } from "@/components/ui/button"
 import {
@@ -82,7 +83,10 @@ export function StaffShell({
                         </Link>
                       </SidebarMenuButton>
                       {item.href === "/staff" && waiting > 0 && (
-                        <SidebarMenuBadge>{waiting}</SidebarMenuBadge>
+                        <SidebarMenuBadge className="w-auto gap-1 bg-transparent px-0">
+                          <WaitingBell />
+                          <span className="text-xs font-medium text-amber-950">{waiting}</span>
+                        </SidebarMenuBadge>
                       )}
                     </SidebarMenuItem>
                   )

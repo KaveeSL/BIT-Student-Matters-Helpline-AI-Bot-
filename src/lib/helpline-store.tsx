@@ -15,7 +15,7 @@ import {
   knowledge as seedKnowledge,
   students as seedStudents,
 } from "@/lib/demo-data"
-import { signedInAccount, uid } from "@/lib/format"
+import { blockName, formatIndex, signedInAccount, uid } from "@/lib/format"
 import type {
   Conversation,
   HandoffRule,
@@ -51,14 +51,15 @@ type HelplineContextValue = {
   sendStudentMessage: (text: string) => void
   askStaff: () => void
   setFeedback: (messageId: string, feedback: "up" | "down") => void
-  clearStudentHistory: (studentId: string) => void
-  deleteStudentHistory: (studentId: string) => void
+  clearStudentHistory: (studentId: string | string[]) => void
+  deleteStudentHistory: (studentId: string | string[]) => void
   removeMemory: (memoryId: string) => void
   toggleRule: (ruleId: string) => void
   replyAsStaff: (
     conversationId: string,
     text: string,
-    author: { name: string; email: string }
+    author: { name: string; email: string },
+    replyToId: string
   ) => void
   addKnowledge: (item: Omit<KnowledgeItem, "id">) => void
   applyShared: (knowledge: KnowledgeItem[], rules: HandoffRule[]) => void
@@ -145,6 +146,13 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
             ...parsed,
             memories: parsed.memories ?? [],
             rules: parsed.rules ?? seedRules,
+            students: (parsed.students ?? seedStudents).map((student) => ({
+              ...student,
+              indexNo: formatIndex(student.indexNo),
+            })),
+            session: parsed.session
+              ? { ...parsed.session, indexNo: parsed.session.indexNo ? formatIndex(parsed.session.indexNo) : parsed.session.indexNo }
+              : parsed.session,
             conversations: (parsed.conversations ?? seedConversations).map(
               (conversation) => ({
                 ...conversation,
@@ -234,7 +242,50 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
       memories: data.memories,
       rules: data.rules,
       signIn: (session) =>
-        setData((current) => withSignedInAccount({ ...current, session })),
+        setData((current) => {
+          if (session.role !== "student") return { ...current, session }
+          const next = withSignedInAccount({ ...current, session })
+          const account = {
+            email: next.session?.email ?? session.email,
+            indexNo: next.session?.indexNo ?? session.indexNo ?? "",
+          }
+          const name = blockName(session.name) ?? session.name
+          const existing = next.students.find(
+            (student) => student.email === account.email || student.indexNo === account.indexNo
+          )
+          const student: Student = existing
+            ? { ...existing, name, email: account.email, indexNo: account.indexNo }
+            : {
+                id: account.indexNo.toLowerCase() || uid(),
+                name,
+                email: account.email,
+                indexNo: account.indexNo,
+                batch: "",
+              }
+          const students = existing
+            ? next.students.map((item) => (item.id === existing.id ? student : item))
+            : [...next.students, student]
+          const hasChat = next.conversations.some((item) => item.studentId === student.id)
+          return {
+            ...next,
+            students,
+            session: { ...session, ...next.session, studentId: student.id, name },
+            conversations: hasChat
+              ? next.conversations
+              : [
+                  ...next.conversations,
+                  {
+                    id: uid(),
+                    studentId: student.id,
+                    status: "bot",
+                    updatedAt: new Date().toISOString(),
+                    title: "BIT Student Matters Helpline",
+                    active: true,
+                    messages: [],
+                  },
+                ],
+          }
+        }),
       signOut: () => setData((current) => ({ ...current, session: null })),
       setFeedback: (messageId, feedback) => {
         setData((state) => ({
@@ -295,6 +346,7 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
         }))
         setThinking(true)
         void (async () => {
+          const started = Date.now()
           try {
             const response = await fetch("/api/chat", {
               method: "POST",
@@ -315,6 +367,8 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
             })
             if (!response.ok) throw new Error("The helpline could not answer.")
             const reply = (await response.json()) as AgentReply
+            const pause = 1600 - (Date.now() - started)
+            if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause))
             const assistant: Message = {
               id: uid(),
               role: "assistant",
@@ -340,6 +394,8 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
               }))
             }
           } catch {
+            const pause = 1600 - (Date.now() - started)
+            if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause))
             const assistant: Message = {
               id: uid(),
               role: "assistant",
@@ -372,11 +428,11 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
           messages: [...conversation.messages, note],
         }))
       },
-      replyAsStaff: (conversationId, text, author) => {
+      replyAsStaff: (conversationId, text, author, replyToId) => {
         const trimmed = text.trim()
         const name = author.name.trim()
         const email = author.email.trim()
-        if (!trimmed || !name || !email) return
+        if (!trimmed || !name || !email || !replyToId) return
         const message: Message = {
           id: uid(),
           role: "staff",
@@ -384,6 +440,7 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
           createdAt: new Date().toISOString(),
           authorName: name,
           authorEmail: email,
+          replyToId,
         }
         setData((current) => ({
           ...current,
@@ -415,11 +472,12 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
           })
       },
       clearStudentHistory: (studentId) => {
+        const ids = new Set(Array.isArray(studentId) ? studentId : [studentId])
         setData((state) => ({
           ...state,
-          memories: state.memories.filter((memory) => memory.studentId !== studentId),
+          memories: state.memories.filter((memory) => !ids.has(memory.studentId)),
           conversations: state.conversations.map((conversation) =>
-            conversation.studentId === studentId
+            ids.has(conversation.studentId)
               ? {
                   ...conversation,
                   messages: [],
@@ -432,11 +490,12 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
         }))
       },
       deleteStudentHistory: (studentId) => {
+        const ids = new Set(Array.isArray(studentId) ? studentId : [studentId])
         setData((state) => ({
           ...state,
-          memories: state.memories.filter((memory) => memory.studentId !== studentId),
+          memories: state.memories.filter((memory) => !ids.has(memory.studentId)),
           conversations: state.conversations.filter(
-            (conversation) => conversation.studentId !== studentId
+            (conversation) => !ids.has(conversation.studentId)
           ),
         }))
       },

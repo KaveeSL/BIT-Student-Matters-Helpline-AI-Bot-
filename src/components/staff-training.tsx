@@ -80,7 +80,7 @@ export function StaffTraining() {
         <GraduationCap className="mt-0.5 size-3.5 shrink-0" />
         One chat for every staff member. Corrections and news taught here are what students hear next.
       </p>
-      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto py-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto py-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {messages.map((message) => {
           const mine = message.role === "staff"
           return (
@@ -91,7 +91,7 @@ export function StaffTraining() {
               <span
                 className={cn(
                   "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full",
-                  mine ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"
+                  mine ? "bg-primary text-primary-foreground" : "bg-sky-600 text-white"
                 )}
                 aria-hidden
               >
