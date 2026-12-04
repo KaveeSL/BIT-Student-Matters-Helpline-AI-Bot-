@@ -7,6 +7,11 @@ export type Source = {
   kind: "Handbook" | "Approved answer"
 }
 
+export type MessageEdit = {
+  text: string
+  at: string
+}
+
 export type Message = {
   id: string
   role: "student" | "assistant" | "staff"
@@ -18,6 +23,9 @@ export type Message = {
   authorName?: string
   authorEmail?: string
   replyToId?: string
+  editedAt?: string
+  edits?: MessageEdit[]
+  forStaff?: boolean
 }
 
 export type Student = {

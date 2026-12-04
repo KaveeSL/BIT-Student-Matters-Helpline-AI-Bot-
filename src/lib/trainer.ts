@@ -61,9 +61,9 @@ function upsert(
   return knowledge.map((entry, position) => (position === index ? item : entry))
 }
 
-function learnedReply(title: string, body: string, wrong?: string) {
-  const replaced = wrong ? ` I will stop using this answer: ${wrong}.` : ""
-  return `Saved for every staff member.${replaced} Next time a student asks about “${title}”, I will answer: ${body}`
+function learnedReply(title: string, wrong?: string) {
+  const replaced = wrong ? ` It will stop using this: ${wrong}.` : ""
+  return `Saved for every staff member.${replaced} When a student asks about “${title}”, the model reads this fact with the handbook and writes its own reply. It does not paste this sentence.`
 }
 
 export function trainingTurn(input: {
@@ -87,7 +87,8 @@ export function trainingTurn(input: {
         trained.length === 0
           ? "Nothing has been taught in this chat yet."
           : `Taught so far:\n${trained
-              .map((item) => `• ${item.title}: ${item.body}`)
+              .slice(0, 30)
+              .map((item) => `• ${item.title}`)
               .join("\n")}`,
     }
   }
@@ -104,7 +105,7 @@ export function trainingTurn(input: {
     return {
       knowledge: upsert(input.knowledge, item),
       pending: null,
-      reply: learnedReply(item.title, item.body),
+      reply: learnedReply(item.title),
     }
   }
 
@@ -131,7 +132,7 @@ export function trainingTurn(input: {
     return {
       knowledge: upsert(input.knowledge, item),
       pending: null,
-      reply: learnedReply(item.title, item.body, wrong),
+      reply: learnedReply(item.title, wrong),
     }
   }
 
@@ -140,16 +141,22 @@ export function trainingTurn(input: {
       knowledge: input.knowledge,
       pending: { question, wrong },
       reply: question
-        ? "What should the correct answer be? Send it as the next message."
-        : "Send the student’s question and the correct answer in this chat. For example: Question: When does registration open? Correct answer: Registration is open from 5 to 20 January 2026.",
+        ? "Send the correct fact as the next message. The model will read it and write the student reply."
+        : "Send the fact students should hear. For example: Semester registration is open from 5 to 20 January 2026.",
     }
   }
 
+  const item: KnowledgeItem = {
+    id: randomUUID(),
+    title: titleFrom(undefined, text),
+    kind: "Approved answer",
+    body: text,
+    trained: true,
+  }
   return {
-    knowledge: input.knowledge,
+    knowledge: upsert(input.knowledge, item),
     pending: null,
-    reply:
-      "Tell me a wrong answer to replace, or send news. For example: Question: When does registration open? Correct answer: Registration is open from 5 to 20 January 2026. Or: News: exams move to 10 March.",
+    reply: learnedReply(item.title),
   }
 }
 

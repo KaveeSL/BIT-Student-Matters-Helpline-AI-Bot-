@@ -140,6 +140,23 @@
   }
 }
 
+@media (max-width: 640px) {
+  [data-sonner-toaster][data-y-position="bottom"] {
+    top: calc(env(safe-area-inset-top) + 4.25rem) !important;
+    right: 12px !important;
+    bottom: auto !important;
+    left: 12px !important;
+    width: auto !important;
+    --y: translateY(-12px);
+  }
+
+  [data-sonner-toaster][data-y-position="bottom"] [data-sonner-toast] {
+    top: 0 !important;
+    bottom: auto !important;
+    width: 100% !important;
+  }
+}
+
 [data-sonner-toast][data-styled="true"] [data-icon] {
   width: 32px !important;
   height: 32px !important;

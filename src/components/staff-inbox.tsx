@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Bot, Eraser, Headset, Inbox, Reply, Search, Send, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react"
+import { EditHistory } from "@/components/edit-history"
 import { WaitingBell } from "@/components/waiting-bell"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
@@ -229,7 +230,16 @@ export function StaffInbox() {
             </p>
           )}
           {visible.map((conversation) => {
+            const needed = conversation.messages.filter(
+              (message) => message.role === "student" && message.forStaff
+            )
             const last = conversation.messages.at(-1)
+            const preview =
+              needed.length === 0
+                ? last?.text || "No messages yet"
+                : needed.length === 1
+                  ? `Answer: ${needed[0].text}`
+                  : `Answer ${needed.length} questions: ${needed[0].text}`
             const active = selected?.id === conversation.id
             const waiting = conversation.status === "waiting"
             return (
@@ -277,7 +287,7 @@ export function StaffInbox() {
                   </Badge>
                 </div>
                 <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
-                  {last?.text || "No messages yet"}
+                  {preview}
                 </p>
               </button>
               </div>
@@ -325,12 +335,42 @@ export function StaffInbox() {
             </div>
           </div>
           <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-4 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {selected.messages.some((message) => message.forStaff) && (
+              <div className="rounded-xl bg-amber-50 px-3 py-3 ring-1 ring-amber-300">
+                <p className="flex items-center gap-1.5 text-sm font-medium text-amber-950">
+                  <Headset className="size-4" />
+                  {selected.messages.filter((message) => message.forStaff).length === 1
+                    ? "Answer this question"
+                    : "Answer these questions"}
+                </p>
+                <div className="mt-2 flex flex-col gap-2">
+                  {selected.messages
+                    .filter((message) => message.role === "student" && message.forStaff)
+                    .map((message) => (
+                      <div key={message.id} className="flex items-start justify-between gap-2">
+                        <p className="min-w-0 text-sm text-amber-950">{message.text}</p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="shrink-0"
+                          onClick={() => openReply(message.id)}
+                        >
+                          <Reply />
+                          Reply
+                        </Button>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
             {selected.messages.map((message) => (
               <article
                 key={message.id}
+                id={`staff-msg-${message.id}`}
                 className={cn(
                   "max-w-2xl",
-                  message.role === "staff" && "rounded-xl bg-amber-50 px-3 py-2 ring-1 ring-amber-300"
+                  message.role === "staff" && "rounded-xl bg-amber-50 px-3 py-2 ring-1 ring-amber-300",
+                  message.forStaff && "rounded-xl bg-amber-50 px-3 py-2 ring-1 ring-amber-400"
                 )}
               >
                 <p className={cn("flex items-center gap-1 text-xs", message.role === "staff" ? "text-amber-800" : "text-muted-foreground")}>
@@ -347,6 +387,9 @@ export function StaffInbox() {
                       ? `Staff · ${message.authorName || "Name not recorded"} · ${message.authorEmail || "Email not recorded"}`
                       : "Assistant"}{" "}
                   · {formatWhen(message.createdAt)}
+                  {!!message.edits?.length && (
+                    <span className="font-medium"> · edited</span>
+                  )}
                 </p>
                 {message.role === "staff" && message.replyToId && (
                   <p className="mt-1 flex items-start gap-1 text-xs text-amber-800">
@@ -357,6 +400,16 @@ export function StaffInbox() {
                   </p>
                 )}
                 <p className="mt-1 text-sm whitespace-pre-wrap">{message.text}</p>
+                {message.forStaff && (
+                  <p className="mt-1 text-xs font-medium text-amber-800">Needs your answer</p>
+                )}
+                {!!message.edits?.length && (
+                  <EditHistory
+                    edits={message.edits}
+                    current={message.text}
+                    currentAt={message.editedAt ?? message.createdAt}
+                  />
+                )}
                 {message.sources && message.sources.length > 0 && (
                   <p className="mt-1 text-xs text-muted-foreground">
                     Source: {message.sources.map((source) => source.title).join(", ")}
@@ -404,7 +457,7 @@ export function StaffInbox() {
             ))}
           </div>
           <p className="border-t px-4 py-2 text-xs text-muted-foreground">
-            Use Reply on the question you want to answer.
+            Questions marked for staff are listed at the top. Reply on that question.
           </p>
         </section>
       ) : (

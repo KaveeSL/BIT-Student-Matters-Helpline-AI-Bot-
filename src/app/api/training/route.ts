@@ -7,7 +7,6 @@ export async function GET() {
   const store = readHelpline()
   return Response.json({
     messages: store.training,
-    knowledge: store.knowledge,
     rules: store.rules,
   })
 }
@@ -35,6 +34,7 @@ export async function POST(request: Request) {
     body.author?.trim() || "Helpline staff",
     turn.reply
   )
+  const saved = turn.knowledge.find((item) => item.trained && !store.knowledge.some((existing) => existing.id === item.id))
   writeHelpline({
     ...store,
     knowledge: turn.knowledge,
@@ -43,7 +43,9 @@ export async function POST(request: Request) {
   })
   return Response.json({
     messages: training,
-    knowledge: turn.knowledge,
+    saved: saved
+      ? { id: saved.id, title: saved.title, kind: saved.kind, body: saved.body, trained: true }
+      : null,
     rules: store.rules,
   })
 }
@@ -65,7 +67,7 @@ export async function PATCH(request: Request) {
       rule.id === body.ruleId ? { ...rule, enabled: !rule.enabled } : rule
     )
     writeHelpline({ ...store, rules })
-    return Response.json({ knowledge: store.knowledge, rules })
+    return Response.json({ rules })
   }
   if (body.item?.title?.trim() && body.item.body?.trim()) {
     const knowledge: KnowledgeItem[] = [
@@ -79,7 +81,11 @@ export async function PATCH(request: Request) {
       ...store.knowledge,
     ]
     writeHelpline({ ...store, knowledge })
-    return Response.json({ knowledge, rules: store.rules })
+    const saved = knowledge[0]
+    return Response.json({
+      saved: { id: saved.id, title: saved.title, kind: saved.kind, body: saved.body, trained: true },
+      rules: store.rules,
+    })
   }
   return Response.json({ error: "Nothing to update" }, { status: 400 })
 }

@@ -27,7 +27,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
-      duration={7000}
+      duration={5000}
       icons={{
         success: toastBadge("green", <CheckIcon className="size-4" />),
         info: toastBadge("blue", <InfoIcon className="size-4" />),

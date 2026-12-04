@@ -6,6 +6,7 @@ export type AgentReply = {
   sources: Source[]
   memory?: string
   handoffTopic?: string
+  useModel?: boolean
 }
 
 type StudentContext = {
@@ -18,11 +19,77 @@ const COMMANDS = `/ai-options — show these commands
 /handoff — pass this chat to staff
 remember … — save a detail for the next answers`
 
-function words(value: string) {
+const BIT_WORDS = [
+  "bit",
+  "codl",
+  "moratuwa",
+  "degree",
+  "semester",
+  "registration",
+  "exam",
+  "exams",
+  "timetable",
+  "moodle",
+  "portal",
+  "assignment",
+  "lecture",
+  "course",
+  "module",
+  "result",
+  "results",
+  "transcript",
+  "admission",
+  "repeat",
+  "fee",
+  "fees",
+  "payment",
+  "library",
+  "syllabus",
+  "project",
+  "viva",
+  "internship",
+  "handbook",
+  "calendar",
+  "noticeboard",
+]
+
+const FLIRT = [
+  "flirt",
+  "i love you",
+  "love you",
+  "girlfriend",
+  "boyfriend",
+  "date me",
+  "marry me",
+  "kiss me",
+  "you are cute",
+  "you're cute",
+  "you are hot",
+  "you're hot",
+  "send nudes",
+]
+
+function tokens(value: string) {
   return value
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .filter((word) => word.length > 3)
+    .filter(Boolean)
+}
+
+const SHORT = new Set(["gpa", "sgpa", "lgpa", "cgpa", "bit"])
+
+function words(value: string) {
+  const found = value
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word.length > 3 || SHORT.has(word))
+  if (found.some((word) => word === "gpa" || word.endsWith("gpa"))) {
+    found.push("gpa", "sgpa", "lgpa", "cgpa")
+  }
+  if (found.includes("calculate") || found.includes("calculation")) {
+    found.push("calculate", "calculation")
+  }
+  return found
 }
 
 function overlap(left: string[], right: string[]) {
@@ -36,6 +103,7 @@ export function answerQuestion(input: {
   rules: HandoffRule[]
   student: StudentContext
   memories: string[]
+  history?: { role: string; text: string }[]
 }): AgentReply {
   const text = input.text.trim()
   const command = text.toLowerCase()
@@ -72,50 +140,71 @@ export function answerQuestion(input: {
     }
   }
 
-  const rule = input.rules.find(
-    (item) =>
-      item.enabled &&
-      item.keywords.some((keyword) => text.toLowerCase().includes(keyword))
-  )
-  if (rule) {
+  const lower = text.toLowerCase()
+  const queryTokens = tokens(text)
+  const handbookText = input.knowledge.map((item) => `${item.title} ${item.body}`).join(" ")
+  const aboutBit =
+    queryTokens.some((word) => BIT_WORDS.includes(word)) ||
+    overlap(words(text), words(handbookText)) > 0
+  const flirting = FLIRT.some((phrase) => lower.includes(phrase))
+  const greeting = /^(hi|hello|hey|good morning|good afternoon|good evening|thanks|thank you|ok thanks|ok thank you)[.!?\s]*$/i.test(text)
+
+  if (greeting) {
     return {
-      kind: "handoff",
-      handoffTopic: rule.topic,
+      kind: "answer",
       sources: [],
-      text: `${rule.topic} goes to staff, so I am not deciding it here. The full chat is in the helpline inbox. Staff can see ${input.student.indexNo} and do not need you to repeat the question.`,
+      useModel: true,
+      text: "Hello.",
+    }
+  }
+
+  if (flirting && !aboutBit) {
+    return {
+      kind: "unsure",
+      sources: [],
+      text: "I can help with the BIT programme.",
+    }
+  }
+
+  if (!aboutBit && !(input.history && input.history.length > 0)) {
+    return {
+      kind: "unsure",
+      sources: [],
+      text: "I can help with the BIT programme, including entry, fees, registration, and exams.",
     }
   }
 
   const query = words(text)
   const ranked = input.knowledge
-    .map((item) => ({
-      item,
-      score:
-        overlap(query, words(`${item.title} ${item.body}`)) +
-        (item.trained ? 3 : 0) +
-        (item.kind === "Approved answer" ? 1 : 0),
-    }))
+    .map((item) => {
+      const hits = overlap(query, words(`${item.title} ${item.body}`))
+      return {
+        item,
+        hits,
+        score:
+          hits +
+          (hits > 0 && item.trained ? 3 : 0) +
+          (hits > 0 && item.kind === "Approved answer" ? 1 : 0),
+      }
+    })
     .sort((a, b) => b.score - a.score)
   const best = ranked[0]
-  if (!best || best.score < 2) {
+  if (!best || best.hits < 1) {
     return {
       kind: "unsure",
       sources: [],
-      text: "I could not find this in the handbook or the approved answers. Use Ask staff and the same thread will go to the helpline.",
+      useModel: true,
+      text: "I could not reach the model just now. Please ask that question again.",
     }
   }
 
-  const remembered = input.memories.filter(
-    (memory) => overlap(query, words(memory)) > 0
-  )
-  const memoryLine =
-    remembered.length > 0
-      ? `I am also using what you asked me to remember: ${remembered.join("; ")}.\n\n`
-      : ""
-
   return {
     kind: "answer",
-    sources: [{ title: best.item.title, kind: best.item.kind }],
-    text: `${memoryLine}${best.item.body}`,
+    useModel: true,
+    sources: ranked
+      .filter((entry) => entry.hits > 0)
+      .slice(0, 2)
+      .map((entry) => ({ title: entry.item.title, kind: entry.item.kind })),
+    text: "I could not reach the model just now. Please ask that question again.",
   }
 }

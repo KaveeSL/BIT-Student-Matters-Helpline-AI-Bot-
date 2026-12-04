@@ -2,7 +2,10 @@
 
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
-import { BookOpen, Inbox, LayoutDashboard, LogOut, MessagesSquare, UserRound, Users } from "lucide-react"
+import { useEffect, useState } from "react"
+import { BookOpen, Inbox, KeyRound, LayoutDashboard, LogOut, MessagesSquare, UserRound, Users } from "lucide-react"
+import { AccountSettings } from "@/components/account-settings"
+import { AppVersion } from "@/components/app-version"
 import { WaitingBell } from "@/components/waiting-bell"
 import { BrandLogos } from "@/components/brand-logos"
 import { Button } from "@/components/ui/button"
@@ -22,6 +25,7 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
+import { logoutAccount } from "@/lib/account-client"
 import { useHelpline } from "@/lib/helpline-store"
 import { useRequireRole } from "@/lib/use-require-role"
 
@@ -30,6 +34,7 @@ const items = [
   { href: "/staff", label: "Inbox", icon: Inbox },
   { href: "/staff/training", label: "Training", icon: MessagesSquare },
   { href: "/staff/students", label: "Students", icon: Users },
+  { href: "/staff/accounts", label: "Accounts", icon: KeyRound },
   { href: "/staff/knowledge", label: "Knowledge", icon: BookOpen },
 ]
 
@@ -44,7 +49,31 @@ export function StaffShell({
   const pathname = usePathname()
   const router = useRouter()
   const { session, conversations, signOut } = useHelpline()
+  const [accountOpen, setAccountOpen] = useState(false)
+  const [resetRequests, setResetRequests] = useState(0)
   const waiting = conversations.filter((item) => item.status === "waiting").length
+
+  useEffect(() => {
+    let active = true
+    async function loadResets() {
+      try {
+        const response = await fetch("/api/accounts?summary=1")
+        if (!response.ok) return
+        const body = (await response.json()) as { resetRequests?: number }
+        if (active) setResetRequests(body.resetRequests ?? 0)
+      } catch {
+        if (active) setResetRequests(0)
+      }
+    }
+    void loadResets()
+    const timer = window.setInterval(() => void loadResets(), 4000)
+    window.addEventListener("helpline-accounts-changed", loadResets)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener("helpline-accounts-changed", loadResets)
+    }
+  }, [])
 
   if (!allowed || !session) {
     return (
@@ -61,7 +90,10 @@ export function StaffShell({
           <BrandLogos size={36} />
           <div className="group-data-[collapsible=icon]:hidden">
             <p className="text-sm font-medium leading-snug">BIT Student Matters Helpline</p>
-            <p className="mt-1 text-xs font-medium text-primary">Admin</p>
+            <p className="mt-1 flex items-baseline gap-2 text-xs font-medium text-primary">
+              <span>Admin</span>
+              <AppVersion />
+            </p>
           </div>
         </SidebarHeader>
         <SidebarContent>
@@ -83,9 +115,13 @@ export function StaffShell({
                         </Link>
                       </SidebarMenuButton>
                       {item.href === "/staff" && waiting > 0 && (
-                        <SidebarMenuBadge className="w-auto gap-1 bg-transparent px-0">
-                          <WaitingBell />
-                          <span className="text-xs font-medium text-amber-950">{waiting}</span>
+                        <SidebarMenuBadge className="w-auto bg-transparent px-0">
+                          <WaitingBell count={waiting} />
+                        </SidebarMenuBadge>
+                      )}
+                      {item.href === "/staff/accounts" && resetRequests > 0 && (
+                        <SidebarMenuBadge className="w-auto bg-transparent px-0">
+                          <WaitingBell count={resetRequests} tone="sky" />
                         </SidebarMenuBadge>
                       )}
                     </SidebarMenuItem>
@@ -107,10 +143,15 @@ export function StaffShell({
               </span>
             </span>
           </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => setAccountOpen(true)}>
+            <KeyRound />
+            Password
+          </Button>
           <Button
-            variant="outline"
+            variant="destructive"
             size="sm"
             onClick={() => {
+              void logoutAccount()
               signOut()
               router.replace("/")
             }}
@@ -130,6 +171,7 @@ export function StaffShell({
         </header>
         <div className="flex-1 p-4">{children}</div>
       </SidebarInset>
+      <AccountSettings open={accountOpen} onOpenChange={setAccountOpen} />
     </SidebarProvider>
   )
 }

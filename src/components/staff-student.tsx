@@ -4,6 +4,7 @@ import Link from "next/link"
 import { useParams } from "next/navigation"
 import { useState } from "react"
 import { ArrowLeft, Bot, Brain, Eraser, Headset, Tag, Trash2, UserRound } from "lucide-react"
+import { EditHistory } from "@/components/edit-history"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { formatWhen } from "@/lib/format"
@@ -130,6 +131,9 @@ export function StaffStudentDetail() {
                   <span className="ml-2 text-[10px] text-muted-foreground">
                     {formatWhen(message.createdAt)}
                   </span>
+                  {!!message.edits?.length && (
+                    <span className="ml-1.5 text-[10px] font-medium text-muted-foreground">edited</span>
+                  )}
                 </p>
                 {staff && message.replyToId && (
                   <p className="mt-0.5 flex items-start gap-1 text-[11px] text-amber-800">
@@ -142,6 +146,19 @@ export function StaffStudentDetail() {
                 <p className={cn("mt-0.5 whitespace-pre-wrap text-sm", staff && "text-amber-950")}>
                   {message.text}
                 </p>
+                {message.forStaff && (
+                  <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-900">
+                    <Headset className="size-3" />
+                    Needs an answer
+                  </p>
+                )}
+                {!!message.edits?.length && (
+                  <EditHistory
+                    edits={message.edits}
+                    current={message.text}
+                    currentAt={message.editedAt ?? message.createdAt}
+                  />
+                )}
                 {staff && message.authorEmail && (
                   <p className="mt-0.5 text-[10px] text-amber-800/80">{message.authorEmail}</p>
                 )}

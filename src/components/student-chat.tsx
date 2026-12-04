@@ -10,9 +10,11 @@ import {
   Copy,
   Headset,
   Info,
-  LifeBuoy,
+  KeyRound,
   LogOut,
+  Mic,
   MessageCircle,
+  Pencil,
   MessagesSquare,
   RotateCcw,
   Search,
@@ -48,7 +50,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
+import { AccountSettings } from "@/components/account-settings"
+import { AppVersion } from "@/components/app-version"
 import { BrandLogos } from "@/components/brand-logos"
+import { logoutAccount } from "@/lib/account-client"
 import { DEMO_STUDENT_ID, starterPrompts } from "@/lib/demo-data"
 import { formatWhen, signedInAccount } from "@/lib/format"
 import { useHelpline } from "@/lib/helpline-store"
@@ -57,7 +62,62 @@ import { cn } from "cn"
 
 type SearchWho = "all" | "student" | "assistant" | "staff"
 
+type DictateSession = {
+  lang: string
+  interimResults: boolean
+  continuous: boolean
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
+  onerror: ((event: { error?: string }) => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+}
+
 const NOTICE_KEY = "bit-helpline-notice"
+
+const guideCards: {
+  icon: LucideIcon
+  tone: string
+  title: string
+  body: string
+}[] = [
+  {
+    icon: Send,
+    tone: "bg-sky-600 text-white",
+    title: "Type, then send",
+    body: "Send or Enter. Shift+Enter adds a line.",
+  },
+  {
+    icon: Mic,
+    tone: "bg-violet-600 text-white",
+    title: "Speak instead",
+    body: "The microphone types what you say.",
+  },
+  {
+    icon: Bot,
+    tone: "bg-sky-600 text-white",
+    title: "Handbook answers",
+    body: "Repeat questions come from the handbook.",
+  },
+  {
+    icon: TriangleAlert,
+    tone: "bg-amber-100 text-amber-800",
+    title: "Double-check replies",
+    body: "The bot can make mistakes. Double-check replies.",
+  },
+  {
+    icon: Headset,
+    tone: "bg-amber-500 text-white",
+    title: "Send one question",
+    body: "The headset sends that question to staff. Click it again to undo.",
+  },
+  {
+    icon: Check,
+    tone: "bg-green-600 text-white",
+    title: "Official decisions",
+    body: "Fees, results, and personal cases stay with staff.",
+  },
+]
 
 const noticePoints = [
   {
@@ -79,7 +139,7 @@ const noticePoints = [
     icon: Headset,
     tone: "bg-amber-100 text-amber-800",
     title: "Personal cases go to staff",
-    body: "Use Ask staff. They see this whole thread and reply here.",
+    body: "The headset sends that question to staff. Click it again to undo.",
   },
   {
     id: "decisions",
@@ -151,8 +211,11 @@ export function StudentChat() {
     thinking,
     students,
     sendStudentMessage,
+    editStudentMessage,
     askStaff,
+    undoStaffQuestion,
     setFeedback,
+    signIn,
     signOut,
   } = useHelpline()
   const router = useRouter()
@@ -162,12 +225,17 @@ export function StudentChat() {
   const [who, setWho] = useState<SearchWho>("all")
   const [matchIndex, setMatchIndex] = useState(0)
   const [infoOpen, setInfoOpen] = useState(false)
+  const [accountOpen, setAccountOpen] = useState(false)
   const [noticeOpen, setNoticeOpen] = useState(false)
+  const [listening, setListening] = useState(false)
   const [noticeChecks, setNoticeChecks] = useState<string[]>([])
   const [speakingId, setSpeakingId] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
   const threadRef = useRef<HTMLDivElement>(null)
   const stickToBottom = useRef(true)
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  const draftRef = useRef("")
+  const recognitionRef = useRef<{ stop: () => void } | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const seenReplies = useRef<Set<string> | null>(null)
   const [typed, setTyped] = useState<{ id: string; count: number } | null>(null)
@@ -295,14 +363,21 @@ export function StudentChat() {
   }
 
   useEffect(() => {
-    return () => window.speechSynthesis?.cancel()
+    draftRef.current = draft
+  }, [draft])
+
+  useEffect(() => {
+    return () => {
+      window.speechSynthesis?.cancel()
+      recognitionRef.current?.stop()
+    }
   }, [])
 
   useEffect(() => {
     const element = composerRef.current
     if (!element) return
     element.style.height = "0px"
-    element.style.height = `${Math.min(Math.max(element.scrollHeight, 40), 220)}px`
+    element.style.height = `${Math.min(Math.max(element.scrollHeight, 48), 220)}px`
   }, [draft])
 
   if (!allowed || !session) {
@@ -315,19 +390,69 @@ export function StudentChat() {
 
   function fitComposer(element: HTMLTextAreaElement) {
     element.style.height = "0px"
-    element.style.height = `${Math.min(Math.max(element.scrollHeight, 40), 220)}px`
+    element.style.height = `${Math.min(Math.max(element.scrollHeight, 48), 220)}px`
   }
 
-  function submit(text: string) {
-    const trimmed = text.trim()
-    if (!trimmed || thinking) return
-    sendStudentMessage(trimmed)
-    setDraft("")
+  function stopDictate() {
+    recognitionRef.current?.stop()
+    recognitionRef.current = null
+    setListening(false)
   }
 
-  function onSubmit(event: FormEvent) {
-    event.preventDefault()
-    submit(draft)
+  function toggleDictate() {
+    if (listening) {
+      stopDictate()
+      return
+    }
+    const host = window as Window & {
+      SpeechRecognition?: new () => DictateSession
+      webkitSpeechRecognition?: new () => DictateSession
+    }
+    const Recognition = host.SpeechRecognition ?? host.webkitSpeechRecognition
+    if (!Recognition) {
+      toast.error("Voice typing is not available in this browser.")
+      return
+    }
+    const recognition = new Recognition()
+    const base = draftRef.current
+    const prefix = base.length > 0 && !base.endsWith(" ") ? `${base} ` : base
+    recognition.lang = "en-GB"
+    recognition.interimResults = true
+    recognition.continuous = true
+    recognition.onresult = (event) => {
+      let spoken = ""
+      for (let index = 0; index < event.results.length; index += 1) {
+        spoken += event.results[index][0]?.transcript ?? ""
+      }
+      setDraft(`${prefix}${spoken}`)
+    }
+    recognition.onerror = (event) => {
+      setListening(false)
+      recognitionRef.current = null
+      if (event.error === "aborted" || event.error === "no-speech") return
+      toast.error("Voice typing stopped. Check the microphone and try again.")
+    }
+    recognition.onend = () => {
+      setListening(false)
+      recognitionRef.current = null
+    }
+    recognitionRef.current = recognition
+    setListening(true)
+    recognition.start()
+  }
+
+  function markFeedback(messageId: string, feedback: "up" | "down") {
+    const current = messages.find((message) => message.id === messageId)?.feedback
+    setFeedback(messageId, feedback)
+    if (current === feedback) {
+      toast("Feedback removed", { icon: toastBadge("black", <X className="size-4" />) })
+      return
+    }
+    if (feedback === "up") {
+      toast("Marked as helpful", { icon: toastBadge("green", <ThumbsUp className="size-4" />) })
+      return
+    }
+    toast("Marked as not helpful", { icon: toastBadge("red", <ThumbsDown className="size-4" />) })
   }
 
   async function copyText(text: string) {
@@ -335,8 +460,62 @@ export function StudentChat() {
       await navigator.clipboard.writeText(text)
       toast("Copied", { icon: toastBadge("black", <Check className="size-4" />) })
     } catch {
-      toast.error("Could not copy that reply.")
+      toast.error("Could not copy that.")
     }
+  }
+
+  function editQuestion(messageId: string, text: string) {
+    stopDictate()
+    setEditingId(messageId)
+    setDraft(text)
+    requestAnimationFrame(() => {
+      const element = composerRef.current
+      if (!element) return
+      element.focus()
+      element.setSelectionRange(text.length, text.length)
+    })
+  }
+
+  function cancelEdit() {
+    setEditingId(null)
+    setDraft("")
+  }
+
+  function saveEdit(text: string) {
+    const trimmed = text.trim()
+    if (!trimmed || !editingId) return
+    stopDictate()
+    editStudentMessage(editingId, trimmed)
+    setEditingId(null)
+    setDraft("")
+  }
+
+  function submit(text: string) {
+    const trimmed = text.trim()
+    if (!trimmed || thinking) return
+    stopDictate()
+    setEditingId(null)
+    sendStudentMessage(trimmed)
+    setDraft("")
+  }
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    if (editingId) {
+      saveEdit(draft)
+      return
+    }
+    submit(draft)
+  }
+
+  function sendQuestionToStaff(message: { id: string; text: string; forStaff?: boolean }) {
+    if (message.forStaff) {
+      undoStaffQuestion(message.id)
+      toast("Taken back from staff", { icon: toastBadge("black", <X className="size-4" />) })
+      return
+    }
+    askStaff([message.id])
+    toast.warning(`Passed to staff: ${message.text.slice(0, 80)}`)
   }
 
   function readAloud(id: string, text: string) {
@@ -361,24 +540,26 @@ export function StudentChat() {
 
   return (
     <main className="flex h-dvh flex-col bg-background">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-2">
-        <div className="flex min-w-0 items-center gap-3">
-          <BrandLogos size={36} />
-          <div className="min-w-0 leading-tight">
-            <h1 className="truncate text-sm font-medium">Student Matters Helpline</h1>
-            <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-muted-foreground">
+      <header className="border-b bg-background">
+        <div className="flex items-center gap-2 px-3 py-2 sm:px-4">
+          <BrandLogos size={32} />
+          <div className="min-w-0 flex-1 leading-tight">
+            <h1 className="truncate text-sm font-medium">
+              <span className="sm:hidden">Helpline</span>
+              <span className="hidden sm:inline">Student Matters Helpline</span>
+            </h1>
+            <p className="mt-0.5 flex min-w-0 items-center gap-1 truncate text-[11px] text-muted-foreground">
               <UserRound className="size-3 shrink-0" aria-hidden />
-              <span className="font-medium tracking-wide text-foreground">
+              <span className="truncate font-medium tracking-wide text-foreground">
                 {student?.name || session?.name}
               </span>
               <span aria-hidden>·</span>
-              <span className="font-medium text-foreground">{account.indexNo}</span>
-              <span aria-hidden>·</span>
-              <span className="truncate">{account.email}</span>
+              <span className="shrink-0 font-medium text-foreground">{account.indexNo}</span>
+              <span className="hidden sm:inline" aria-hidden>·</span>
+              <span className="hidden truncate sm:inline">{account.email}</span>
             </p>
           </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           <Button
             variant={searchOpen ? "secondary" : "outline"}
             size="icon-sm"
@@ -394,26 +575,38 @@ export function StudentChat() {
           <Button
             variant="outline"
             size="icon-sm"
-            aria-label="What this chat remembers"
+            aria-label="How this chat works"
             onClick={() => setInfoOpen(true)}
           >
             <Info />
           </Button>
           <Button
             variant="outline"
-            size="sm"
-            onClick={() => {
-              askStaff()
-              toast.warning("Passed to the helpline staff")
-            }}
+            size="icon-sm"
+            aria-label="Your account"
+            onClick={() => setAccountOpen(true)}
           >
-            <LifeBuoy />
-            Ask staff
+            <KeyRound />
           </Button>
           <Button
-            variant="ghost"
-            size="sm"
+            variant="destructive"
+            size="icon-sm"
+            className="sm:hidden"
+            aria-label="Sign out"
             onClick={() => {
+              void logoutAccount()
+              signOut()
+              router.replace("/")
+            }}
+          >
+            <LogOut />
+          </Button>
+          <Button
+            variant="destructive"
+            size="sm"
+            className="hidden sm:inline-flex"
+            onClick={() => {
+              void logoutAccount()
               signOut()
               router.replace("/")
             }}
@@ -421,6 +614,7 @@ export function StudentChat() {
             <LogOut />
             Sign out
           </Button>
+          </div>
         </div>
       </header>
 
@@ -575,7 +769,13 @@ export function StudentChat() {
                       <Bot className="size-4" />
                     )}
                   </span>
-                  <div className={cn("min-w-0 max-w-[min(100%,32rem)]", mine && "text-right")}>
+                  <div
+                    className={cn(
+                      "min-w-0 max-w-[min(100%,32rem)]",
+                      mine && "text-right",
+                      editingId === message.id && "rounded-lg bg-muted/70 px-2 py-1"
+                    )}
+                  >
                     <p
                       className={cn(
                         "text-[11px]",
@@ -590,6 +790,9 @@ export function StudentChat() {
                       <span className="ml-2 text-[10px] text-muted-foreground">
                         {formatWhen(message.createdAt)}
                       </span>
+                      {mine && !!message.edits?.length && (
+                        <span className="ml-1.5 text-[10px] font-medium text-muted-foreground">edited</span>
+                      )}
                     </p>
                     {staff && message.replyToId && (
                       <p className="mt-0.5 flex items-start gap-1 text-[11px] text-amber-800">
@@ -625,6 +828,48 @@ export function StudentChat() {
                       )}
                     </p>
                     )}
+                    {mine && message.forStaff && (
+                      <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-900">
+                        <Headset className="size-3" />
+                        With staff
+                      </p>
+                    )}
+                    {mine && (
+                      <div className="mt-0.5 flex items-center justify-end">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label="Copy question"
+                          onClick={() => copyText(message.text)}
+                        >
+                          <Copy />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label="Edit question"
+                          onClick={() => editQuestion(message.id, message.text)}
+                        >
+                          <Pencil />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={message.forStaff ? "Take this question back" : "Send this question to staff"}
+                          aria-pressed={message.forStaff}
+                          className={cn(
+                            message.forStaff &&
+                              "bg-amber-100 text-amber-800 hover:bg-amber-100 hover:text-amber-800"
+                          )}
+                          onClick={() => sendQuestionToStaff(message)}
+                        >
+                          <Headset />
+                        </Button>
+                      </div>
+                    )}
                     {!transfer && !mine && !typing && (
                       <div className="mt-0.5 flex items-center">
                         <Button
@@ -650,23 +895,31 @@ export function StudentChat() {
                           <>
                             <Button
                               type="button"
-                              variant={message.feedback === "up" ? "secondary" : "ghost"}
+                              variant="ghost"
                               size="icon-xs"
                               aria-label="Helpful"
                               aria-pressed={message.feedback === "up"}
-                              onClick={() => setFeedback(message.id, "up")}
+                              className={cn(
+                                message.feedback === "up" &&
+                                  "bg-green-100 text-green-700 hover:bg-green-100 hover:text-green-700"
+                              )}
+                              onClick={() => markFeedback(message.id, "up")}
                             >
-                              <ThumbsUp />
+                              <ThumbsUp className={message.feedback === "up" ? "fill-current" : undefined} />
                             </Button>
                             <Button
                               type="button"
-                              variant={message.feedback === "down" ? "secondary" : "ghost"}
+                              variant="ghost"
                               size="icon-xs"
                               aria-label="Not helpful"
                               aria-pressed={message.feedback === "down"}
-                              onClick={() => setFeedback(message.id, "down")}
+                              className={cn(
+                                message.feedback === "down" &&
+                                  "bg-red-100 text-red-700 hover:bg-red-100 hover:text-red-700"
+                              )}
+                              onClick={() => markFeedback(message.id, "down")}
                             >
-                              <ThumbsDown />
+                              <ThumbsDown className={message.feedback === "down" ? "fill-current" : undefined} />
                             </Button>
                           </>
                         )}
@@ -697,7 +950,15 @@ export function StudentChat() {
             </Button>
           ))}
         </div>
-        <div className="mx-auto flex w-full max-w-3xl items-end gap-2">
+        {editingId && (
+          <div className="mx-auto mb-1.5 flex w-full max-w-3xl items-center justify-between text-xs text-muted-foreground">
+            <span>Editing your question</span>
+            <Button type="button" variant="ghost" size="xs" onClick={cancelEdit}>
+              Cancel
+            </Button>
+          </div>
+        )}
+        <div className="relative mx-auto w-full max-w-3xl">
           <Textarea
             ref={composerRef}
             value={draft}
@@ -720,27 +981,47 @@ export function StudentChat() {
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault()
-                submit(draft)
+                if (editingId) saveEdit(draft)
+                else submit(draft)
               }
             }}
-            placeholder="Ask, or type /ai-options"
+            placeholder={
+              editingId ? "Edit your question" : listening ? "Listening…" : "Ask, or type /ai-options"
+            }
             rows={1}
-            className="field-sizing-fixed max-h-56 min-h-10 resize-none overflow-y-auto py-2 leading-5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="field-sizing-fixed max-h-56 min-h-12 resize-none overflow-y-auto py-3 pr-24 leading-5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           />
-          <Button
-            type="submit"
-            size="icon"
-            aria-label="Send message"
-            disabled={thinking}
-            className="size-10"
-          >
-            <Send />
-          </Button>
+          <div className="absolute inset-y-0 right-1.5 flex items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={listening ? "Stop voice typing" : "Dictate"}
+              aria-pressed={listening}
+              className={cn(listening && "bg-red-100 text-red-600 hover:bg-red-100 hover:text-red-600")}
+              onClick={toggleDictate}
+            >
+              <Mic className={listening ? "animate-pulse" : undefined} />
+            </Button>
+            <Button
+              type="submit"
+              size="icon-sm"
+              aria-label={editingId ? "Save edit" : "Send message"}
+              disabled={(thinking && !editingId) || !draft.trim()}
+            >
+              <Send />
+            </Button>
+          </div>
         </div>
-        <p className="mx-auto mt-2 flex max-w-3xl items-center gap-1.5 text-xs leading-none text-muted-foreground">
-          <TriangleAlert className="size-3.5 shrink-0" />
-          Helpline bot can make mistakes
-        </p>
+        <div className="mx-auto mt-1.5 flex max-w-3xl items-center gap-2 text-xs leading-none text-muted-foreground">
+          <p className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground ring-1 ring-foreground/15">
+              <TriangleAlert className="size-2.5" />
+            </span>
+            <span className="min-w-0">Helpline bot can make mistakes. Please double-check its responses.</span>
+          </p>
+          <AppVersion className="shrink-0" />
+        </div>
       </form>
 
       <Dialog open={noticeOpen}>
@@ -817,35 +1098,90 @@ export function StudentChat() {
       </Dialog>
 
       <Sheet open={infoOpen} onOpenChange={setInfoOpen}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>This chat</SheetTitle>
-            <SheetDescription>
-              Details you ask it to remember are used on later questions. Staff can see them too.
-            </SheetDescription>
+        <SheetContent className="overflow-y-auto">
+          <SheetHeader className="pr-8">
+            <div className="flex items-center gap-3">
+              <BrandLogos size={32} />
+              <div>
+                <SheetTitle>How this chat works</SheetTitle>
+                <SheetDescription>
+                  A short guide to this chat.
+                </SheetDescription>
+              </div>
+            </div>
           </SheetHeader>
-          <div className="flex flex-col gap-3 px-4">
+          <div className="flex flex-col gap-1.5 px-4 pb-4">
             {conversation?.handoffTopic && (
-              <Badge variant="outline">With staff: {conversation.handoffTopic}</Badge>
+              <Badge variant="outline" className="mb-1 w-fit">
+                With staff: {conversation.handoffTopic}
+              </Badge>
             )}
-            <p className="text-sm font-medium">Remembered</p>
-            {ownMemories.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                Nothing saved. Send “remember I am repeating semester 2”.
-              </p>
-            )}
-            {ownMemories.map((memory) => (
-              <p key={memory.id} className="text-sm">
-                {memory.text}
-              </p>
+            {guideCards.map((card) => (
+              <div key={card.title} className="flex items-center gap-2.5 rounded-lg px-1 py-1.5">
+                <span
+                  className={cn(
+                    "flex size-7 shrink-0 items-center justify-center rounded-full",
+                    card.tone
+                  )}
+                >
+                  <card.icon className="size-3.5" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm leading-4 font-medium">{card.title}</span>
+                  <span className="block text-xs leading-4 text-muted-foreground">{card.body}</span>
+                </span>
+              </div>
             ))}
-            <p className="text-sm font-medium">Commands</p>
-            <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-              {`/ai-options — show commands\n/handoff — pass this chat to staff`}
-            </p>
+            <div className="mt-1 flex gap-2">
+              <p className="flex flex-1 items-center gap-2 rounded-lg bg-green-50 px-2 py-1.5 text-xs font-medium text-green-800">
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-green-600 text-white">
+                  <ThumbsUp className="size-3" />
+                </span>
+                Helpful
+              </p>
+              <p className="flex flex-1 items-center gap-2 rounded-lg bg-red-50 px-2 py-1.5 text-xs font-medium text-red-800">
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-red-600 text-white">
+                  <ThumbsDown className="size-3" />
+                </span>
+                Not helpful
+              </p>
+            </div>
+            <div className="mt-2 flex flex-col gap-1.5">
+              <p className="text-xs font-medium">Remembered</p>
+              <p className="text-xs leading-4 text-muted-foreground">
+                Send “remember …” Staff can see it too.
+              </p>
+              {ownMemories.length === 0 && (
+                <p className="text-xs text-muted-foreground">Nothing saved yet.</p>
+              )}
+              {ownMemories.map((memory) => (
+                <p key={memory.id} className="text-sm leading-5">
+                  {memory.text}
+                </p>
+              ))}
+            </div>
+            <div className="mt-2 flex flex-col gap-1">
+              <p className="text-xs font-medium">Commands</p>
+              <p className="text-xs leading-4 text-muted-foreground">
+                <span className="font-medium text-foreground">/ai-options</span> show commands
+              </p>
+              <p className="text-xs leading-4 text-muted-foreground">
+                <span className="font-medium text-foreground">/handoff</span> send the question before it to staff
+              </p>
+            </div>
           </div>
         </SheetContent>
       </Sheet>
+      <AccountSettings
+        open={accountOpen}
+        onOpenChange={setAccountOpen}
+        student
+        currentName={session?.name ?? ""}
+        onNameSaved={(name) => {
+          if (!session) return
+          signIn({ ...session, name })
+        }}
+      />
     </main>
   )
 }

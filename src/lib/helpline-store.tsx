@@ -49,7 +49,9 @@ type HelplineContextValue = {
   signIn: (session: Session) => void
   signOut: () => void
   sendStudentMessage: (text: string) => void
-  askStaff: () => void
+  editStudentMessage: (messageId: string, text: string) => void
+  askStaff: (questionIds: string[]) => void
+  undoStaffQuestion: (messageId: string) => void
   setFeedback: (messageId: string, feedback: "up" | "down") => void
   clearStudentHistory: (studentId: string | string[]) => void
   deleteStudentHistory: (studentId: string | string[]) => void
@@ -144,7 +146,9 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
           withSignedInAccount({
             ...seed(),
             ...parsed,
-            memories: parsed.memories ?? [],
+            knowledge: (parsed.knowledge ?? seedKnowledge).filter(
+              (item) => !String(item.id).startsWith("faq-forum-")
+            ),
             rules: parsed.rules ?? seedRules,
             students: (parsed.students ?? seedStudents).map((student) => ({
               ...student,
@@ -171,7 +175,15 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!ready) return
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+    try {
+      const slim = {
+        ...data,
+        knowledge: data.knowledge.filter((item) => !item.id.startsWith("faq-forum-")),
+      }
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(slim))
+    } catch {
+      // The browser storage is full. The chat still keeps this session in memory.
+    }
   }, [data, ready])
 
   useEffect(() => {
@@ -188,11 +200,10 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
     if (!ready) return
     void fetch("/api/training")
       .then((response) => response.json())
-      .then((body: { knowledge?: KnowledgeItem[]; rules?: HandoffRule[] }) => {
-        if (!body.knowledge || !body.rules) return
+      .then((body: { rules?: HandoffRule[] }) => {
+        if (!body.rules) return
         setData((current) => ({
           ...current,
-          knowledge: body.knowledge ?? current.knowledge,
           rules: body.rules ?? current.rules,
         }))
       })
@@ -316,11 +327,11 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({ ruleId }),
         })
           .then((response) => response.json())
-          .then((body: { knowledge: KnowledgeItem[]; rules: HandoffRule[] }) => {
+          .then((body: { rules?: HandoffRule[] }) => {
+            if (!body.rules) return
             setData((state) => ({
               ...state,
-              knowledge: body.knowledge,
-              rules: body.rules,
+              rules: body.rules ?? state.rules,
             }))
           })
       },
@@ -346,7 +357,6 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
         }))
         setThinking(true)
         void (async () => {
-          const started = Date.now()
           try {
             const response = await fetch("/api/chat", {
               method: "POST",
@@ -363,12 +373,14 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
                   indexNo: student?.indexNo ?? "unknown",
                   batch: student?.batch ?? "unknown",
                 },
+                history: (activeConversation(data.conversations, studentId)?.messages ?? [])
+                  .filter((item) => item.role === "student" || item.role === "assistant")
+                  .slice(-8)
+                  .map((item) => ({ role: item.role, text: item.text })),
               }),
             })
             if (!response.ok) throw new Error("The helpline could not answer.")
             const reply = (await response.json()) as AgentReply
-            const pause = 1600 - (Date.now() - started)
-            if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause))
             const assistant: Message = {
               id: uid(),
               role: "assistant",
@@ -376,13 +388,33 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
               createdAt: new Date().toISOString(),
               sources: reply.sources,
             }
-            patchActive(studentId, (conversation) => ({
-              ...conversation,
-              status: reply.kind === "handoff" ? "waiting" : conversation.status,
-              handoffTopic: reply.handoffTopic ?? conversation.handoffTopic,
-              updatedAt: assistant.createdAt,
-              messages: [...conversation.messages, assistant],
-            }))
+            patchActive(studentId, (conversation) => {
+              const handoffId =
+                reply.kind === "handoff"
+                  ? message.text.trim() === "/handoff"
+                    ? [...conversation.messages]
+                        .reverse()
+                        .find(
+                          (item) =>
+                            item.role === "student" &&
+                            item.id !== message.id &&
+                            !item.text.startsWith("/")
+                        )?.id
+                    : message.id
+                  : undefined
+              return {
+                ...conversation,
+                status: reply.kind === "handoff" ? "waiting" : conversation.status,
+                handoffTopic: reply.handoffTopic ?? conversation.handoffTopic,
+                updatedAt: assistant.createdAt,
+                messages: [
+                  ...conversation.messages.map((item) =>
+                    item.id === handoffId ? { ...item, forStaff: true } : item
+                  ),
+                  assistant,
+                ],
+              }
+            })
             if (reply.memory) {
               const saved = reply.memory
               setData((state) => ({
@@ -412,21 +444,73 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
           }
         })()
       },
-      askStaff: () => {
+      editStudentMessage: (messageId, text) => {
+        const trimmed = text.trim()
         const studentId = studentIdOf()
-        const note: Message = {
-          id: uid(),
-          role: "assistant",
-          createdAt: new Date().toISOString(),
-          text: "This chat is now with the helpline staff. They can see the full thread and will reply here.",
-        }
+        if (!trimmed) return
+        const now = new Date().toISOString()
         patchActive(studentId, (conversation) => ({
           ...conversation,
-          status: "waiting",
-          handoffTopic: conversation.handoffTopic ?? "Asked for a person",
-          updatedAt: note.createdAt,
-          messages: [...conversation.messages, note],
+          updatedAt: now,
+          messages: conversation.messages.map((message) => {
+            if (message.id !== messageId || message.role !== "student") return message
+            if (message.text === trimmed) return message
+            return {
+              ...message,
+              text: trimmed,
+              editedAt: now,
+              edits: [
+                ...(message.edits ?? []),
+                { text: message.text, at: message.editedAt ?? message.createdAt },
+              ],
+            }
+          }),
         }))
+      },
+      askStaff: (questionIds) => {
+        const studentId = studentIdOf()
+        const chosen = new Set(questionIds)
+        const now = new Date().toISOString()
+        patchActive(studentId, (conversation) => {
+          const alreadyWaiting = conversation.status === "waiting" || conversation.status === "staff"
+          const messages = conversation.messages.map((message) =>
+            message.role === "student" && chosen.has(message.id)
+              ? { ...message, forStaff: true }
+              : message
+          )
+          if (alreadyWaiting) {
+            return { ...conversation, status: "waiting", updatedAt: now, messages }
+          }
+          const note: Message = {
+            id: uid(),
+            role: "assistant",
+            createdAt: now,
+            text: "This chat is now with the helpline staff. They can see the full thread and will reply here.",
+          }
+          return {
+            ...conversation,
+            status: "waiting",
+            handoffTopic: conversation.handoffTopic ?? "Asked for a person",
+            updatedAt: now,
+            messages: [...messages, note],
+          }
+        })
+      },
+      undoStaffQuestion: (messageId) => {
+        const studentId = studentIdOf()
+        const now = new Date().toISOString()
+        patchActive(studentId, (conversation) => {
+          const messages = conversation.messages.map((message) =>
+            message.id === messageId ? { ...message, forStaff: false } : message
+          )
+          const stillWaiting = messages.some((message) => message.forStaff)
+          return {
+            ...conversation,
+            status: stillWaiting ? "waiting" : conversation.status === "waiting" ? "bot" : conversation.status,
+            updatedAt: now,
+            messages,
+          }
+        })
       },
       replyAsStaff: (conversationId, text, author, replyToId) => {
         const trimmed = text.trim()
@@ -444,16 +528,21 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
         }
         setData((current) => ({
           ...current,
-          conversations: current.conversations.map((conversation) =>
-            conversation.id === conversationId
-              ? {
-                  ...conversation,
-                  status: "staff",
-                  updatedAt: message.createdAt,
-                  messages: [...conversation.messages, message],
-                }
-              : conversation
-          ),
+          conversations: current.conversations.map((conversation) => {
+            if (conversation.id !== conversationId) return conversation
+            const messages = [
+              ...conversation.messages.map((item) =>
+                item.id === replyToId ? { ...item, forStaff: false } : item
+              ),
+              message,
+            ]
+            return {
+              ...conversation,
+              status: messages.some((item) => item.forStaff) ? "waiting" : "staff",
+              updatedAt: message.createdAt,
+              messages,
+            }
+          }),
         }))
       },
       addKnowledge: (item) => {
@@ -463,10 +552,12 @@ export function HelplineProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({ item }),
         })
           .then((response) => response.json())
-          .then((body: { knowledge: KnowledgeItem[]; rules: HandoffRule[] }) => {
+          .then((body: { saved?: KnowledgeItem; rules: HandoffRule[] }) => {
+            if (!body.saved) return
+            const saved = body.saved
             setData((state) => ({
               ...state,
-              knowledge: body.knowledge,
+              knowledge: [saved, ...state.knowledge.filter((entry) => entry.id !== saved.id)],
               rules: body.rules,
             }))
           })
